@@ -99,7 +99,8 @@ export class VideoClock {
         this._lastSlot = slot;
         this._inFlight = true;
 
-        void Promise.resolve(this._onFrame(timestamp, duration))
+        // Async wrapper so a synchronous throw from add() can't leave _inFlight set
+        void (async () => this._onFrame(timestamp, duration))()
             .catch((error) => {
                 if (this._running) this._onError(error);
             })
