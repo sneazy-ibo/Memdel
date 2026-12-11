@@ -130,6 +130,9 @@ export class Replayer {
     private _active = false;
     private _paused = false;
     private _autoPaused = false;
+    // Freezes the clocks on hide, before the debounced pause
+    private _hidden = false;
+    private _clocksPaused = false;
     private _lastPruneTime = 0;
     private _stopVisibilityWatch: (() => void) | null = null;
 
@@ -302,8 +305,7 @@ export class Replayer {
         if (!this._active) throw new Error('Not recording.');
         if (this._paused) return;
         this._paused = true;
-        this._frameClock?.pause();
-        this._audioFeed?.notifyPause(true);
+        this._syncClocks();
         this._log('Recording paused');
         this.onPause?.();
     }
@@ -313,9 +315,8 @@ export class Replayer {
         if (!this._paused) return;
         // A context parked while hidden must be woken, or the window captures no audio.
         void resumeTappedAudio();
-        this._frameClock?.resume();
         this._paused = false;
-        this._audioFeed?.notifyPause(false);
+        this._syncClocks();
         this._log('Recording resumed');
         this.onResume?.();
     }
@@ -338,15 +339,22 @@ export class Replayer {
         this._bufferBytes = 0;
         this._audioDecoderConfig = null;
 
+        this._paused = false;
+        this._autoPaused = false;
+        this._hidden = document.hidden;
+        this._clocksPaused = this._hidden;
+
         await this._initSources();
 
         this._active = true;
-        this._paused = false;
-        this._autoPaused = false;
 
         // Automatically pause while hidden, debounced so brief hides (e.g. DevTools) are ignored
         if (!this._stopVisibilityWatch) {
             this._stopVisibilityWatch = onVisibilityChange({
+                onHide: () => {
+                    this._hidden = true;
+                    this._syncClocks();
+                },
                 onHidden: () => {
                     if (this._active && !this._paused) {
                         this._autoPaused = true;
@@ -355,9 +363,12 @@ export class Replayer {
                 },
                 onShow: () => {
                     void resumeTappedAudio();
+                    this._hidden = false;
                     if (this._autoPaused) {
                         this._autoPaused = false;
                         this.resume();
+                    } else {
+                        this._syncClocks();
                     }
                 }
             });
@@ -705,23 +716,31 @@ export class Replayer {
         await output.start();
 
         frameClock.start();
-        // A rebuild must not resurrect the video clock while paused. The feed
-        // already honors _paused.
-        if (this._paused) frameClock.pause();
+        // A rebuild must not resurrect the video clock while paused
+        if (this._clocksPaused) frameClock.pause();
 
         // Feed only after the output started. add() before that is rejected
         if (this._audioTap && this._audioSource) {
             this._audioFeed = attachAudioTap(
                 this._audioTap,
                 this._audioSource,
-                () => this._paused,
+                () => this._clocksPaused,
                 (message) => this._log(message, 'error'),
                 frameClock.originMs
             );
             // Keep the fresh feed's pause clock in step with the video clock.
-            if (this._paused) this._audioFeed.notifyPause(true);
+            if (this._clocksPaused) this._audioFeed.notifyPause(true);
             this._log(describeAudioReady(this._audioCodec!, this._audioTap));
         }
+    }
+
+    private _syncClocks(): void {
+        const paused = this._paused || this._hidden;
+        if (paused === this._clocksPaused) return;
+        this._clocksPaused = paused;
+        if (paused) this._frameClock?.pause();
+        else this._frameClock?.resume();
+        this._audioFeed?.notifyPause(paused);
     }
 
     private _watchAudioTap(): void {

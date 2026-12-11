@@ -112,13 +112,17 @@ export function downloadBlob(blob: Blob, filename: string): void {
 const HIDE_DEBOUNCE_MS = 750;
 
 /**
- * Fire `onHidden` once the tab has been hidden for `ms` continuously, and
- * `onShow` whenever it becomes visible again. Returns a teardown function.
+ * Fire `onHide` as the tab hides, `onHidden` once it has been hidden for `ms`
+ * continuously, and `onShow` whenever it becomes visible again. Returns a teardown function.
  * If throttled or frozen timers ate the hidden callback (Firefox), a hide long
  * enough still fires `onHidden` retroactively, right before `onShow`.
  */
 export function onVisibilityChange(
-    { onHidden, onShow }: { onHidden: () => void; onShow?: () => void },
+    {
+        onHide,
+        onHidden,
+        onShow
+    }: { onHide?: () => void; onHidden: () => void; onShow?: () => void },
     ms = HIDE_DEBOUNCE_MS
 ): () => void {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -129,6 +133,7 @@ export function onVisibilityChange(
         if (document.hidden) {
             hiddenAt = Date.now();
             hiddenFired = false;
+            onHide?.();
             timer = setTimeout(() => {
                 if (document.hidden) {
                     hiddenFired = true;

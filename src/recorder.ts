@@ -93,6 +93,9 @@ export class Recorder {
     // --- Recording state ---
     private _active = false;
     private _paused = false;
+    // Freezes the clocks on hide, before the debounced stop
+    private _hidden = false;
+    private _clocksPaused = false;
     private _liveBytes = 0;
 
     // --- Mediabunny pipeline ---
@@ -226,8 +229,7 @@ export class Recorder {
         if (!this._active) throw new Error('Not recording.');
         if (this._paused) return;
         this._paused = true;
-        this._frameClock?.pause();
-        this._audioFeed?.notifyPause(true);
+        this._syncClocks();
         this._log('Recording paused');
         this.onPause?.();
     }
@@ -235,9 +237,8 @@ export class Recorder {
     resume(): void {
         if (!this._active) throw new Error('Not recording.');
         if (!this._paused) return;
-        this._frameClock?.resume();
         this._paused = false;
-        this._audioFeed?.notifyPause(false);
+        this._syncClocks();
         this._log('Recording resumed');
         this.onResume?.();
     }
@@ -252,6 +253,8 @@ export class Recorder {
         this._liveBytes = 0;
         this._fileHandle = null;
         this._paused = false;
+        this._hidden = document.hidden;
+        this._clocksPaused = false;
 
         const useFilesystem =
             this.saveMode === 'filesystem' ||
@@ -289,16 +292,25 @@ export class Recorder {
             this._audioFeed = attachAudioTap(
                 this._audioTap,
                 this._audioSource,
-                () => this._paused,
+                () => this._clocksPaused,
                 (message) => this._log(message, 'error'),
                 this._frameClock!.originMs
             );
         }
+        this._syncClocks();
 
         // Debounced to avoid false positives when the tab is briefly hidden (e.g. opening DevTools)
         this._stopVisibilityWatch = onVisibilityChange({
+            onHide: () => {
+                this._hidden = true;
+                this._syncClocks();
+            },
             onHidden: () => {
                 if (this._active) void this.stop().catch(() => {});
+            },
+            onShow: () => {
+                this._hidden = false;
+                this._syncClocks();
             }
         });
 
@@ -401,6 +413,15 @@ export class Recorder {
         this._output!.addAudioTrack(this._audioSource);
 
         this._log(describeAudioReady(bestAudioCodec, this._audioTap));
+    }
+
+    private _syncClocks(): void {
+        const paused = this._paused || this._hidden;
+        if (paused === this._clocksPaused) return;
+        this._clocksPaused = paused;
+        if (paused) this._frameClock?.pause();
+        else this._frameClock?.resume();
+        this._audioFeed?.notifyPause(paused);
     }
 
     private async _openFileWritable(): Promise<FileSystemWritableFileStream> {
