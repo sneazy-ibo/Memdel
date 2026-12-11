@@ -707,6 +707,7 @@ export class Replayer {
                         const ts = pkt.timestamp + audioOffset;
                         this._audioChunks.push({ pkt, timestamp: ts });
                         this._bufferBytes += pkt.byteLength;
+                        this._pruneIfDue();
                     }
                 });
                 output.addAudioTrack(this._audioSource);
@@ -824,9 +825,12 @@ export class Replayer {
         if (now - this._lastPruneTime < HEARTBEAT_MS) return;
         this._lastPruneTime = now;
 
-        // Retention follows footage time instead of wall clock
-        const lastTs = this._videoChunks.at(-1)?.timestamp;
-        if (lastTs === undefined) return;
+        // Retention follows footage time, on either track so audio can't outlive stalled video
+        const lastTs = Math.max(
+            this._videoChunks.at(-1)?.timestamp ?? -Infinity,
+            this._audioChunks.at(-1)?.timestamp ?? -Infinity
+        );
+        if (lastTs === -Infinity) return;
         const cutoff = lastTs - this._retentionSeconds;
         this._videoChunks = this._pruneChunks(this._videoChunks, cutoff);
         this._audioChunks = this._pruneChunks(this._audioChunks, cutoff);
